@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Study } from "./components/Study";
-import { Quiz, Stats } from "./components/Quiz";
+import { Quiz, Stats, Attempt } from "./components/Quiz";
 import { useLocalStorage } from "./hooks/useLocalStorage";
 import { cn } from "./utils/cn";
 
@@ -15,6 +15,7 @@ export default function App() {
   const [done, setDone] = useLocalStorage<string[]>("cpp-done", []);
   const [stats, setStats] = useLocalStorage<Stats>("cpp-stats", {});
   const [wrong, setWrong] = useLocalStorage<string[]>("cpp-wrong", []);
+  const [history, setHistory] = useLocalStorage<Attempt[]>("cpp-history", []);
 
   const goQuiz = (topic: string | null) => {
     setQuizPreset(topic);
@@ -64,7 +65,7 @@ export default function App() {
       {view === "study" ? (
         <Study topicId={topicId} setTopicId={setTopicId} done={done} setDone={setDone} onStartQuiz={goQuiz} />
       ) : (
-        <Quiz key={quizKey} presetTopic={quizPreset} stats={stats} setStats={setStats} wrong={wrong} setWrong={setWrong} onGoStudy={goStudy} />
+        <Quiz key={quizKey} presetTopic={quizPreset} stats={stats} setStats={setStats} wrong={wrong} setWrong={setWrong} history={history} setHistory={setHistory} onGoStudy={goStudy} />
       )}
 
       <footer className="px-safe pb-safe py-8 text-center text-xs text-slate-400">Прогресс сохраняется в вашем браузере · Удачи на экзамене!</footer>

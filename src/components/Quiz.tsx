@@ -8,12 +8,28 @@ import { cn } from "../utils/cn";
 
 export type Stats = Record<string, { correct: number; total: number }>;
 
+/** Одна попытка прохождения теста — хранится в истории результатов */
+export interface Attempt {
+  t: number; // время завершения (ms)
+  score: number;
+  total: number;
+  review: boolean; // режим «работа над ошибками»
+  topics: Stats; // результат внутри попытки по каждой теме
+}
+
+const fmtDate = (t: number) =>
+  new Date(t).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const pctOf = (a: { score: number; total: number }) => Math.round((a.score / Math.max(1, a.total)) * 100);
+const pctColor = (p: number) => (p >= 80 ? "text-emerald-600" : p >= 50 ? "text-amber-600" : "text-rose-600");
+
 interface Props {
   presetTopic: string | null;
   stats: Stats;
   setStats: (fn: (prev: Stats) => Stats) => void;
   wrong: string[];
   setWrong: (fn: (prev: string[]) => string[]) => void;
+  history: Attempt[];
+  setHistory: (fn: (prev: Attempt[]) => Attempt[]) => void;
   onGoStudy: (topicId: string) => void;
 }
 
@@ -36,7 +52,7 @@ const prepare = (qs: QuizQuestion[]): Prepared[] =>
 
 const LETTERS = ["A", "Б", "В", "Г", "Д"];
 
-export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy }: Props) {
+export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, history, setHistory, onGoStudy }: Props) {
   const [phase, setPhase] = useState<"setup" | "play" | "result">("setup");
   const [selTopics, setSelTopics] = useState<string[]>(presetTopic ? [presetTopic] : topics.map((t) => t.id));
   const [count, setCount] = useState<number>(presetTopic ? 0 : 20);
@@ -45,6 +61,7 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
   const [answers, setAnswers] = useState<(number | null)[]>([]);
   const [reviewMode, setReviewMode] = useState(false);
   const explainRef = useRef<HTMLDivElement>(null);
+  const finishedRef = useRef(false); // защита от двойного «Завершить» (клик + Enter)
 
   const pool = useMemo(() => quiz.filter((q) => selTopics.includes(q.topic)), [selTopics]);
   const wrongQs = useMemo(() => quiz.filter((q) => wrong.includes(q.id)), [wrong]);
@@ -55,6 +72,7 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
     setAnswers(new Array(qs.length).fill(null));
     setCur(0);
     setReviewMode(review);
+    finishedRef.current = false;
     setPhase("play");
     window.scrollTo({ top: 0 });
   };
@@ -76,10 +94,14 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
   );
 
   const finish = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
     const delta: Stats = {};
+    let scoreNow = 0;
     session.forEach((s, i) => {
       const a = answers[i];
       const ok = a !== null && s.order[a] === s.q.correct;
+      if (ok) scoreNow += 1;
       const d = (delta[s.q.topic] ??= { correct: 0, total: 0 });
       d.total += 1;
       if (ok) d.correct += 1;
@@ -92,6 +114,8 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
       }
       return n;
     });
+    // каждая попытка попадает в историю, поэтому новый результат всегда виден
+    setHistory((h) => [{ t: Date.now(), score: scoreNow, total: session.length, review: reviewMode, topics: delta }, ...h].slice(0, 30));
     setPhase("result");
     window.scrollTo({ top: 0 });
   };
@@ -145,6 +169,8 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
           )}
         </div>
 
+        {history.length > 0 && <History history={history} />}
+
         <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:mt-5 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-semibold text-slate-900">1. Темы</h2>
@@ -158,6 +184,8 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
               const n = quiz.filter((q) => q.topic === t.id).length;
               const st = stats[t.id];
               const acc = st ? Math.round((st.correct / st.total) * 100) : null;
+              const lastA = history.find((h) => h.topics[t.id]);
+              const last = lastA ? Math.round((lastA.topics[t.id].correct / lastA.topics[t.id].total) * 100) : null;
               return (
                 <button
                   key={t.id}
@@ -171,12 +199,12 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-slate-800">{t.title}</span>
                     <span className="block text-xs text-slate-500">
-                      {n} вопр.{acc !== null && ` · верных ${acc}%`}
+                      {n} вопр.{last !== null && ` · последний раз ${last}%`}{acc !== null && ` · всего ${acc}%`}
                     </span>
                   </span>
-                  {acc !== null && (
-                    <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-semibold", acc >= 80 ? "bg-emerald-100 text-emerald-700" : acc >= 50 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700")}>
-                      {acc}%
+                  {last !== null && (
+                    <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-semibold", last >= 80 ? "bg-emerald-100 text-emerald-700" : last >= 50 ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700")}>
+                      {last}%
                     </span>
                   )}
                 </button>
@@ -353,6 +381,16 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
           {score} из {results.length}
         </h1>
         <p className="mt-1 text-slate-600">{verdict}</p>
+        {history[1] && (
+          <p className="mt-2 text-sm text-slate-500">
+            Прошлая попытка: {pctOf(history[1])}%{" "}
+            <span className={cn("font-semibold", pct - pctOf(history[1]) >= 0 ? "text-emerald-600" : "text-rose-600")}>
+              ({pct - pctOf(history[1]) >= 0 ? "+" : ""}
+              {pct - pctOf(history[1])}%)
+            </span>
+          </p>
+        )}
+        <p className="mt-1 text-xs text-emerald-600">✓ Результат сохранён</p>
         <div className="mt-6 flex flex-col gap-2.5 min-[480px]:flex-row min-[480px]:flex-wrap min-[480px]:justify-center sm:gap-3">
           <button onClick={() => (reviewMode ? start(wrongQs, true) : startNormal())} disabled={reviewMode && !wrongQs.length} className="min-h-11 rounded-xl bg-indigo-600 px-5 py-2.5 font-semibold text-white hover:bg-indigo-700 active:bg-indigo-700 disabled:opacity-40">
             Пройти ещё раз
@@ -394,6 +432,47 @@ export function Quiz({ presetTopic, stats, setStats, wrong, setWrong, onGoStudy 
             ))}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function History({ history }: { history: Attempt[] }) {
+  const last = history[0];
+  const prev = history[1];
+  const best = Math.max(...history.map(pctOf));
+  const lp = pctOf(last);
+  return (
+    <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:mt-5 sm:p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold text-slate-900">Мои результаты</h2>
+        <span className="text-xs text-slate-500">Лучший: {best}% · попыток: {history.length}</span>
+      </div>
+      <div className="mt-3 flex items-center gap-4">
+        <div className={cn("text-3xl font-bold", pctColor(lp))}>{lp}%</div>
+        <div className="min-w-0 text-sm text-slate-600">
+          <p>
+            Последняя попытка: {last.score} из {last.total}
+            {last.review && " · ошибки"}
+          </p>
+          <p className="text-xs text-slate-400">
+            {fmtDate(last.t)}
+            {prev && ` · ${lp - pctOf(prev) >= 0 ? "+" : ""}${lp - pctOf(prev)}% к предыдущей`}
+          </p>
+        </div>
+      </div>
+      {history.length > 1 && (
+        <ul className="mt-3 divide-y divide-slate-100 border-t border-slate-100 text-sm">
+          {history.slice(1, 6).map((a) => (
+            <li key={a.t} className="flex items-center justify-between gap-3 py-2">
+              <span className="text-slate-500">{fmtDate(a.t)}</span>
+              <span className="text-slate-600">
+                {a.score} из {a.total}
+              </span>
+              <span className={cn("w-12 text-right font-semibold", pctColor(pctOf(a)))}>{pctOf(a)}%</span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
